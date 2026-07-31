@@ -1,186 +1,142 @@
 # Netflix Confirm for Home Assistant
 
-Home Assistant custom integration that monitors your Gmail inbox for Netflix confirmation emails and fires a Home Assistant event immediately when one arrives. Works with any service — not just Netflix.
+Репозиторій містить два компоненти:
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/custom-components/hacs)
+- **Safe Link Clicker** — Home Assistant App для `aarch64`, який запускає Chromium
+  безпосередньо на Home Assistant OS, відкриває дозволене посилання Netflix і
+  натискає кнопку підтвердження.
+- **Netflix Confirm** — необов'язкова HACS-інтеграція для окремого IMAP-моніторингу.
+  Якщо стандартна інтеграція IMAP вже працює, встановлювати її не потрібно.
 
----
+## Встановлення Safe Link Clicker з GitHub
 
-## Architecture
+1. У Home Assistant відкрийте **Налаштування → Застосунки → Магазин застосунків**.
+2. У меню з трьома крапками відкрийте **Репозиторії**.
+3. Додайте URL без `.git` і без кінцевого `/`:
 
+   ```text
+   https://github.com/yevh-k/ha-netflix-confirm
+   ```
+
+4. Оновіть магазин і встановіть **Safe Link Clicker**.
+5. У конфігурації застосунку замініть `api_token` на власний випадковий секрет
+   довжиною щонайменше 24 символи.
+6. Запустіть застосунок.
+
+Перше встановлення може тривати декілька хвилин, оскільки Home Assistant збирає
+контейнер і завантажує Chromium для ARM64.
+
+## Підключення до автоматизації
+
+Якщо репозиторій додано точно за URL вище, внутрішня DNS-адреса застосунку буде:
+
+```text
+http://2116ddd9-safe-link-clicker:8000
 ```
-┌─────────┐    IMAP    ┌─────────────────────┐     Event      ┌──────────────────┐
-│  Gmail  │◄───────────│ HA Integration      │───────────────►│  HA Automation   │
-│         │   Polling  │ (HACS, on HA Green) │                │  (your rules)    │
-└─────────┘            └─────────────────────┘                └────────┬─────────┘
-                                                                      │
-                                ┌─────────────────────────────────────┼─────────┐
-                                │                                     │         │
-                       ┌────────▼────────┐                 ┌─────────▼────────┐  │
-                       │  Click Server   │                 │  Other Actions   │  │
-                       │  (Docker/VPS)   │                 │  (notify, etc.)  │  │
-                       │  Playwright     │                 │                  │  │
-                       └─────────────────┘                 └──────────────────┘  │
-```
 
-The **Home Assistant integration** listens to Gmail and fires events. The actual browser click runs on a separate lightweight server (Docker container) which you can host on a VPS, Render, Railway, or any cloud provider.
-
----
-
-## Installation
-
-### HACS (Recommended)
-
-1. Open HACS in Home Assistant
-2. Click **"Custom Repositories"**
-3. Add URL: `https://github.com/yevh-k/ha-netflix-confirm`
-4. Category: **Integration**
-5. Install **Netflix Confirm**
-6. Restart Home Assistant
-7. Go to **Settings → Devices & Services → Add Integration → Netflix Confirm**
-
-### Manual
-
-1. Copy `custom_components/netflix_confirm/` to your Home Assistant `config/custom_components/`
-2. Restart Home Assistant
-
----
-
-## Configuration
-
-During setup, enter:
-
-| Field | Description | Example |
-|-------|-------------|---------|
-| **Gmail Address** | Your Gmail account | `you@gmail.com` |
-| **App Password** | Gmail App Password (16 chars) | `abcd efgh ijkl mnop` |
-| **Sender Email** | Email to monitor | `info@account.netflix.com` |
-| **Keywords** | Comma-separated subject filters | `Netflix,confirm,verify` |
-
-> ⚠️ **You must use an App Password**, not your regular Gmail password. Enable 2FA in Google Account → Security → App Passwords.
-
----
-
-## Home Assistant Automation Example
-
-Create an automation that triggers when a confirmation email arrives:
+Додайте у `/config/secrets.yaml` той самий секрет, що в полі `api_token`:
 
 ```yaml
-automation:
-  - alias: "Netflix Email Confirmation"
-    trigger:
-      - platform: event
-        event_type: netflix_confirm_email_received
-    action:
-      # Option 1: Send webhook to click-server (recommended)
-      - service: rest_command.netflix_click
-        data:
-          url: "{{ trigger.event.data.link }}"
-
-      # Option 2: Send notification with the link
-      - service: notify.mobile_app_your_phone
-        data:
-          title: "Netflix Confirmation"
-          message: "{{ trigger.event.data.subject }}"
-          data:
-            clickAction: "{{ trigger.event.data.link }}"
+safe_link_clicker_auth: "Bearer ВСТАВТЕ_ТУТ_ВАШ_ДОВГИЙ_СЕКРЕТ"
 ```
 
-### REST Command configuration (`configuration.yaml`)
+Додайте у `/config/configuration.yaml`:
 
 ```yaml
 rest_command:
-  netflix_click:
-    url: "http://YOUR_CLICK_SERVER:8000/click"
+  safe_link_click:
+    url: "http://2116ddd9-safe-link-clicker:8000/click"
     method: post
-    payload: '{"url": "{{ url }}"}'
+    headers:
+      Authorization: !secret safe_link_clicker_auth
     content_type: "application/json"
-    timeout: 30
+    payload: >-
+      {"url": {{ url | to_json }}}
+    timeout: 45
 ```
 
-Replace `YOUR_CLICK_SERVER` with your click-server address (see below).
+Перевірте конфігурацію та перезапустіть Home Assistant Core.
 
----
+## Автоматизація IMAP → Chromium → клік
 
-## Click Server Setup
+```yaml
+alias: BOT — підтвердження посилання з листа
+description: Отримує HTML листа, знаходить дозволений Netflix URL і натискає кнопку
+triggers:
+  - trigger: event
+    event_type: imap_content
+conditions: []
+actions:
+  - action: imap.fetch_part
+    data:
+      entry: "{{ trigger.event.data['entry_id'] }}"
+      uid: "{{ trigger.event.data['uid'] }}"
+      part: "1"
+    response_variable: html_message
 
-The click server is a lightweight Docker container that receives a URL via HTTP POST and clicks the confirmation button using Playwright + Chromium.
+  - variables:
+      decoded_html: >-
+        {{ html_message['part_data']
+           | replace('=\r\n', '')
+           | replace('=\n', '')
+           | replace('=3D', '=')
+           | replace('=3d', '=') }}
 
-### Deploy on Render.com (Free Tier)
+  - variables:
+      raw_link: >-
+        {{ decoded_html
+           | regex_findall('https://www\.netflix\.com/account/update-primary-location[^\s<>"]*')
+           | first
+           | default('') }}
 
-1. Fork or clone this repo
-2. On Render, create a new **Web Service**
-3. Connect your repo, set root directory to `click-server/`
-4. Runtime: **Docker**
-5. Add environment variables if needed
-6. Copy the service URL (e.g., `https://your-click-server.onrender.com`)
-7. Use `https://your-click-server.onrender.com/click` in your HA REST command
+  - variables:
+      link: "{{ raw_link | replace('&amp;', '&') }}"
 
-### Deploy on VPS / Any Docker Host
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ link | length > 0 }}"
+        sequence:
+          - action: rest_command.safe_link_click
+            data:
+              url: "{{ link }}"
+            response_variable: click_result
 
-```bash
-cd click-server
-docker build -t netflix-click-server .
-docker run -d -p 8000:8000 --name click-server netflix-click-server
+          - action: imap.seen
+            data:
+              entry: "{{ trigger.event.data['entry_id'] }}"
+              uid: "{{ trigger.event.data['uid'] }}"
+
+          - action: persistent_notification.create
+            data:
+              title: "BOT — виконано"
+              message: >-
+                Посилання відкрито, кнопку натиснуто.
+                HTTP {{ click_result.status | default('невідомо') }}.
+    default:
+      - action: persistent_notification.create
+        data:
+          title: "BOT — посилання не знайдено"
+          message: "У HTML листа немає дозволеного посилання."
+mode: queued
+max: 10
 ```
 
-### Health Check
+Автоматизацію потрібно тестувати реальною подією `imap_content`. Під час звичайного
+натискання **Запустити** об'єкт `trigger.event` відсутній.
 
-```bash
-curl http://localhost:8000/health
-```
+## Безпека
 
----
+- приймаються лише HTTPS-посилання з дозволеного домену та шляху;
+- запит до click-server захищений Bearer-токеном;
+- повний URL із одноразовим токеном не записується в журнал;
+- немає універсального селектора `button[type="submit"]`;
+- порт не публікується в локальну мережу.
 
-## Sensor
+## Необов'язкова HACS-інтеграція
 
-The integration creates a sensor `sensor.netflix_confirm` with:
-
-| Attribute | Description |
-|-----------|-------------|
-| `state` | Current status: `idle`, `connecting`, `connected`, `email_received`, `error` |
-| `last_email` | Subject of the last matched email |
-| `last_email_time` | ISO timestamp of the last email |
-| `monitored_sender` | Which sender email is being watched |
-
----
-
-## Event Data
-
-When `netflix_confirm_email_received` fires, it includes:
-
-```json
-{
-  "subject": "Важливо! Як оновити домогосподарство Netflix",
-  "link": "https://www.netflix.com/ManageAccountAccess?g=...",
-  "sender": "info@account.netflix.com",
-  "timestamp": "2026-07-31T11:25:00"
-}
-```
-
----
-
-## Troubleshooting
-
-| Problem | Solution |
-|---------|----------|
-| `LOGIN failed` | Use App Password, not regular Gmail password |
-| Integration shows "error" | Check Home Assistant logs (`Settings → System → Logs`) |
-| Click server returns 404 | Netflix may have changed their page — update `CONFIRM_SELECTORS` in `click-server/main.py` |
-| Events not firing | Verify sender email and keywords match your emails |
-
----
-
-## For Other Services
-
-This integration works with any email confirmation flow:
-
-1. Change `Sender Email` during setup
-2. Update `keywords` to match your service's email subjects
-3. Update `LINK_PATTERNS` in `custom_components/netflix_confirm/__init__.py` to match your service's URLs
-4. Update `CONFIRM_SELECTORS` in `click-server/main.py` to match the confirmation button
-
----
+Для встановлення старої інтеграції відкрийте HACS, додайте цей самий репозиторій
+як **Integration**, встановіть **Netflix Confirm** і перезапустіть Home Assistant.
 
 ## License
 
