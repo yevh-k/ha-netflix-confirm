@@ -1,5 +1,5 @@
 name: "Safe Link Clicker"
-version: "1.0.0"
+version: "1.0.1"
 slug: "safe_link_clicker"
 description: "Безпечно відкриває дозволене посилання Netflix і натискає кнопку підтвердження"
 url: "https://github.com/yevh-k/ha-netflix-confirm"
