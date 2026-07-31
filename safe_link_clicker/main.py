@@ -4,7 +4,7 @@ import secrets
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -47,7 +47,7 @@ class ClickRequest(BaseModel):
     url: str
 
 
-def validate_url(url: str) -> str:
+def validate_origin(url: str) -> SplitResult:
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -55,8 +55,6 @@ def validate_url(url: str) -> str:
         raise HTTPException(status_code=400, detail="Invalid URL") from error
 
     hostname = (parsed.hostname or "").lower().rstrip(".")
-    path = parsed.path.rstrip("/")
-
     if parsed.scheme.lower() != "https":
         raise HTTPException(status_code=400, detail="Only HTTPS URLs are allowed")
     if parsed.username or parsed.password:
@@ -65,6 +63,14 @@ def validate_url(url: str) -> str:
         raise HTTPException(status_code=400, detail="Only the standard HTTPS port is allowed")
     if hostname not in ALLOWED_HOSTS:
         raise HTTPException(status_code=403, detail="Host is not allowed")
+
+    return parsed
+
+
+def validate_url(url: str) -> str:
+    parsed = validate_origin(url)
+    path = parsed.path.rstrip("/")
+
     if not any(path == allowed or path.startswith(f"{allowed}/") for allowed in ALLOWED_PATHS):
         raise HTTPException(status_code=403, detail="URL path is not allowed")
 
@@ -96,8 +102,11 @@ def click_approved_control(url: str) -> dict[str, str]:
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=30_000)
 
-                # Do not click if Netflix redirected the browser to an unapproved page.
-                validate_url(page.url)
+                # The submitted URL path is checked before navigation. Netflix may
+                # redirect to another path, but the destination must remain on the
+                # same explicitly allowed HTTPS host.
+                validate_origin(page.url)
+                page.wait_for_timeout(1_500)
 
                 approved_selectors = (
                     'button[data-uia="action-confirm"]',
@@ -126,7 +135,13 @@ def click_approved_control(url: str) -> dict[str, str]:
                                 "final_url": redacted_url(page.url),
                             }
 
-                raise HTTPException(status_code=404, detail="Approved button was not found")
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "message": "Approved button was not found",
+                        "page": redacted_url(page.url),
+                    },
+                )
             except PlaywrightTimeoutError as error:
                 raise HTTPException(status_code=504, detail="Page or button timed out") from error
             except PlaywrightError:
