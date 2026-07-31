@@ -1,0 +1,36 @@
+name: "Safe Link Clicker"
+version: "1.0.0"
+slug: "safe_link_clicker"
+description: "Безпечно відкриває дозволене посилання Netflix і натискає кнопку підтвердження"
+url: "https://github.com/yevh-k/ha-netflix-confirm"
+arch:
+  - aarch64
+startup: application
+boot: auto
+init: true
+ports:
+  8000/tcp: null
+ports_description:
+  8000/tcp: "Внутрішній HTTP API"
+options:
+  api_token: "CHANGE_THIS_TO_A_LONG_RANDOM_SECRET"
+  allowed_hosts:
+    - "www.netflix.com"
+  allowed_paths:
+    - "/account/update-primary-location"
+  button_texts:
+    - "Так, це я"
+    - "Підтвердити"
+    - "Confirm"
+    - "Продовжити"
+    - "Continue"
+    - "Оновити домогосподарство"
+    - "Update Household"
+schema:
+  api_token: password
+  allowed_hosts:
+    - str
+  allowed_paths:
+    - str
+  button_texts:
+    - str

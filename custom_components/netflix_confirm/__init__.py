@@ -183,7 +183,8 @@ class NetflixCoordinator:
                 self.hass.add_job(
                     self.hass.bus.async_fire, EVENT_EMAIL_RECEIVED, event_data
                 )
-                _LOGGER.info(f"Event fired: {subject} | Link: {link}")
+                # The URL contains a one-time token and must not be written to logs.
+                _LOGGER.info("Event fired for email: %s", subject)
 
                 # Mark as seen
                 mail.store(msg_id, '+FLAGS', '\\Seen')
@@ -222,6 +223,7 @@ class NetflixCoordinator:
     def _find_link(self, html_body):
         """Find confirmation link in email HTML body."""
         patterns = [
+            r"https?://www\.netflix\.com/account/update-primary-location[^\s<>\"']*",
             r"https?://www\.netflix\.com/ManageAccountAccess\?[^\"\\s]+",
             r"https?://www\.netflix\.com/[^\"\\s]*confirm[^\"\\s]*",
             r"https?://www\.netflix\.com/[^\"\\s]*verify[^\"\\s]*",
