@@ -1,0 +1,11 @@
+{
+  "domain": "netflix_confirm",
+  "name": "Netflix Confirm",
+  "codeowners": ["@yevh-k"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/yevh-k/ha-netflix-confirm",
+  "iot_class": "cloud_push",
+  "requirements": ["beautifulsoup4"],
+  "version": "1.0.0"
+}

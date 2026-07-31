@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Netflix Confirm",
+        "description": "Configure Gmail IMAP monitoring for Netflix confirmation emails. You need an App Password (not your regular Gmail password).",
+        "data": {
+          "email": "Gmail Address",
+          "app_password": "Gmail App Password",
+          "sender": "Sender Email to Monitor",
+          "keywords": "Subject Keywords (comma separated)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Account is already configured"
+    }
+  }
+}
