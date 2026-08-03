@@ -39,6 +39,7 @@ ALLOWED_HOSTS = {str(host).lower().rstrip(".") for host in OPTIONS["allowed_host
 ALLOWED_PATHS = tuple(str(path).rstrip("/") for path in OPTIONS["allowed_paths"])
 BUTTON_TEXTS = tuple(str(text) for text in OPTIONS["button_texts"])
 CLICK_LOCK = threading.Lock()
+BLOCKED_CLICK_PATH_SEGMENTS = {"login", "signup", "password", "payment"}
 
 app = FastAPI(title="Safe Link Clicker", docs_url=None, redoc_url=None)
 
@@ -82,6 +83,22 @@ def redacted_url(url: str) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
 
 
+def validate_click_destination(url: str) -> None:
+    parsed = validate_origin(url)
+    path_segments = {
+        segment.lower() for segment in parsed.path.split("/") if segment
+    }
+
+    if path_segments & BLOCKED_CLICK_PATH_SEGMENTS:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "message": "Refusing to click on an authentication or account setup page",
+                "page": redacted_url(url),
+            },
+        )
+
+
 def authorize(authorization: str | None) -> None:
     expected = f"Bearer {API_TOKEN}"
     if authorization is None or not secrets.compare_digest(authorization, expected):
@@ -105,10 +122,11 @@ def click_approved_control(url: str) -> dict[str, str]:
                 # The submitted URL path is checked before navigation. Netflix may
                 # redirect to another path, but the destination must remain on the
                 # same explicitly allowed HTTPS host.
-                validate_origin(page.url)
+                validate_click_destination(page.url)
                 page.wait_for_timeout(1_500)
 
                 approved_selectors = (
+                    'button[data-uia="set-primary-location-action"]',
                     'button[data-uia="action-confirm"]',
                     '[data-testid="confirm-button"]',
                 )
@@ -124,16 +142,17 @@ def click_approved_control(url: str) -> dict[str, str]:
                         }
 
                 for button_text in BUTTON_TEXTS:
-                    for role in ("button", "link"):
-                        locator = page.get_by_role(role, name=button_text, exact=True).first
-                        if locator.count() and locator.is_visible():
-                            locator.click()
-                            page.wait_for_timeout(2_000)
-                            return {
-                                "result": "clicked",
-                                "matched": f"{role}:{button_text}",
-                                "final_url": redacted_url(page.url),
-                            }
+                    locator = page.get_by_role(
+                        "button", name=button_text, exact=True
+                    ).first
+                    if locator.count() and locator.is_visible():
+                        locator.click()
+                        page.wait_for_timeout(2_000)
+                        return {
+                            "result": "clicked",
+                            "matched": f"button:{button_text}",
+                            "final_url": redacted_url(page.url),
+                        }
 
                 raise HTTPException(
                     status_code=404,
